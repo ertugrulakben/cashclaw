@@ -2,7 +2,7 @@
 
 All notable changes to CashClaw will be documented in this file.
 
-## [1.7.2] - Unreleased
+## [1.7.2] - 2026-12-16
 
 ### Fixed - `cashclaw dashboard --no-open`
 
