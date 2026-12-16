@@ -2,7 +2,7 @@
 
 All notable changes to CashClaw will be documented in this file.
 
-## [1.7.1] - Unreleased
+## [1.7.1] - 2026-12-16
 
 ### Fixed - CashClaw Guard cost caps
 
