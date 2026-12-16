@@ -22,6 +22,7 @@ import { loadConfig, saveConfig } from '../utils/config.js';
 import { Policy } from '../../guard/policy.js';
 import { llm as guardLlm, tool as guardTool, wrap as guardWrap, getRuntime, setRuntime, GuardRuntime } from '../../guard/decorator.js';
 import { BudgetExceeded, RecursionKilled, ToolDenied, RateLimitExceeded } from '../../guard/exceptions.js';
+import { VERSION } from '../../utils/version.js';
 
 const guard = { llm: guardLlm, tool: guardTool, wrap: guardWrap };
 
@@ -33,7 +34,7 @@ const HOME_POLICY_PATH = path.join(os.homedir(), '.cashclaw', 'guard-policy.yaml
 
 function header() {
   console.log('');
-  console.log(chalk.bold.hex('#7B2CBF')('  CashClaw Guard') + chalk.dim('  v1.7.0'));
+  console.log(chalk.bold.hex('#7B2CBF')('  CashClaw Guard') + chalk.dim(`  v${VERSION}`));
   console.log(chalk.dim('  ──────────────────────────────'));
 }
 

@@ -455,6 +455,12 @@ describe('Version', () => {
     );
     assert.strictEqual(VERSION, pkg.version);
   });
+
+  it('should send VERSION in the MPP bridge User-Agent', async () => {
+    const { VERSION } = await import('../src/utils/version.js');
+    const { MppBridge } = await import('../src/integrations/mpp-bridge.js');
+    assert.strictEqual(new MppBridge().getHeaders()['User-Agent'], `CashClaw/${VERSION}`);
+  });
 });
 
 // ─── Security Tests ──────────────────────────────────────────────────

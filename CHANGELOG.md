@@ -2,6 +2,15 @@
 
 All notable changes to CashClaw will be documented in this file.
 
+## [1.7.1] - Unreleased
+
+### Fixed - CashClaw Guard cost caps
+
+- A scope that has reached its daily USD cap now refuses the next call before it runs (`BudgetExceeded`, scope `daily:<scope>`). Before, every further call still ran and was billed, and its result was thrown away.
+- A call that crosses a cap (per-call USD, per-call tokens or daily USD) is now added to the scope's counters before the error is thrown. Before, it was not counted, so the daily total stayed under the cap.
+- New `CostTracker.check()` holds the daily gate; `guard.llm()` calls it before the wrapped function.
+- Limits that remain: per-call caps are still checked when a call returns, and calls already in flight when the daily cap is reached can each finish over it.
+
 ## [1.7.0] - 2026-05-19
 
 ### Added — CashClaw Guard (13th skill, eksiksiz sürüm)

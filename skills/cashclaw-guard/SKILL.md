@@ -1,6 +1,6 @@
 ---
 name: cashclaw-guard
-description: Runtime protection layer for AI agents. Enforces hard cost caps, recursive call detection, and tool firewall to prevent cost runaway and infinite loops. Throws BudgetExceeded / RecursionKilled / ToolDenied exceptions and dispatches Slack/Telegram/Discord alerts.
+description: Runtime protection layer for AI agents. Enforces cost caps, recursive call detection, and tool firewall to prevent cost runaway and infinite loops. Throws BudgetExceeded / RecursionKilled / ToolDenied exceptions and dispatches Slack/Telegram/Discord alerts.
 metadata:
   {
     "openclaw":
@@ -41,7 +41,7 @@ CashClaw Guard is that layer. It plugs into any OpenClaw-compatible agent and en
 | Helicone, Langfuse | ✅ | ❌ |
 | Datadog, Sentry    | ✅ | ❌ |
 | OpenAI soft limits | ✅ (24h delay) | ⚠️ partial |
-| **CashClaw Guard** | ✅ | ✅ **real-time, hard cap** |
+| **CashClaw Guard** | ✅ | ✅ **throws in-process when a cap is crossed** |
 
 ## Pricing Tiers
 
@@ -79,9 +79,10 @@ const safeChat = guard.llm({
 });
 
 await safeChat('summarize this ticket');
-// → throws BudgetExceeded if the call would push you over the cap
+// → throws BudgetExceeded after a call that pushes you over the cap
+// → once the daily cap is reached, refuses the next call before it runs
 // → throws RecursionKilled if the same fingerprint repeats 5x in 60s
-// → fires Telegram alert before throwing
+// → fires Telegram alert before throwing (if enabled in the runtime's policy)
 ```
 
 ```js

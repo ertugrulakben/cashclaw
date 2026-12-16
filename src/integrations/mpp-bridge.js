@@ -1,6 +1,7 @@
 'use strict';
 
 import { loadConfig } from '../cli/utils/config.js';
+import { VERSION } from '../utils/version.js';
 
 const MPP_SPEC_URL = 'https://mpp.dev';
 const STRIPE_MPP_DOCS = 'https://docs.stripe.com/payments/machine';
@@ -13,7 +14,7 @@ export class MppBridge {
   }
 
   getHeaders() {
-    const headers = { 'Content-Type': 'application/json', 'User-Agent': 'CashClaw/1.7.0' };
+    const headers = { 'Content-Type': 'application/json', 'User-Agent': `CashClaw/${VERSION}` };
     if (this.apiKey) headers['X-API-Key'] = this.apiKey;
     return headers;
   }

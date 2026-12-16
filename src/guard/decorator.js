@@ -87,10 +87,12 @@ export function resetRuntime() { _defaultRuntime = null; }
 
 /**
  * Wrap an LLM-calling function with cost/recursion enforcement.
+ * A scope at its daily cap is refused before the call; per-call caps are
+ * checked when the call returns, and that call is still counted.
  *
  * @param {object} opts
- *   - maxCostUsd     hard per-call cost cap (overrides policy.cost_usd_per_call)
- *   - maxTokens      hard per-call token cap
+ *   - maxCostUsd     per-call cost cap (overrides policy.cost_usd_per_call)
+ *   - maxTokens      per-call token cap
  *   - maxRecursion   max times this signature can repeat in window
  *   - agentId        scope/agent id for counters & alerts
  *   - scope          counter scope (defaults to agentId)
@@ -118,6 +120,20 @@ export function llm(opts = {}) {
         throw err;
       }
 
+      const limits = {
+        costUsdPerDay:  opts.policy?.limits?.cost_usd_per_day  || rt.policy.limits.cost_usd_per_day,
+        costUsdPerCall: opts.maxCostUsd ?? rt.policy.limits.cost_usd_per_call,
+        maxTokensPerCall: opts.maxTokens ?? rt.policy.limits.max_tokens_per_call,
+      };
+
+      // A scope that has already reached its daily cap makes no further call.
+      try {
+        rt.cost.check({ scope, limits, agentId: opts.agentId || scope });
+      } catch (err) {
+        await rt._fireEvent(err, { scope, agentId: opts.agentId });
+        throw err;
+      }
+
       const result = await fn(...args);
 
       // Extract usage. The caller can provide a custom extractor; otherwise
@@ -130,12 +146,6 @@ export function llm(opts = {}) {
         usage.outputTokens = result.usage.completion_tokens || result.usage.output_tokens || 0;
         if (result.model) usage.model = result.model;
       }
-
-      const limits = {
-        costUsdPerDay:  opts.policy?.limits?.cost_usd_per_day  || rt.policy.limits.cost_usd_per_day,
-        costUsdPerCall: opts.maxCostUsd ?? rt.policy.limits.cost_usd_per_call,
-        maxTokensPerCall: opts.maxTokens ?? rt.policy.limits.max_tokens_per_call,
-      };
 
       try {
         rt.cost.record({ scope, usage, limits, agentId: opts.agentId || scope });

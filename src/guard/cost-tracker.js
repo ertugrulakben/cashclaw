@@ -72,7 +72,31 @@ export class CostTracker {
   }
 
   /**
-   * Record an LLM call and enforce caps.
+   * Refuse a call before it runs when its scope has already reached the
+   * daily cap. Reads the counters only; changes nothing.
+   * Throws BudgetExceeded (scope `daily:<scope>`).
+   * @param {object} opts
+   *   - scope: counter key
+   *   - limits: { costUsdPerDay }
+   *   - agentId: for error reporting
+   */
+  check({ scope, limits = {}, agentId = scope }) {
+    if (!limits.costUsdPerDay) return;
+    const spent = this.counters[scope]?.[utcDayKey(this.now())]?.usd || 0;
+    if (spent >= limits.costUsdPerDay) {
+      throw new BudgetExceeded({
+        spent: spent.toFixed(4),
+        limit: limits.costUsdPerDay,
+        agentId,
+        scope: `daily:${scope}`,
+      });
+    }
+  }
+
+  /**
+   * Record an LLM call that has already run, then enforce caps.
+   * The call is counted even when it crosses a cap: it has been billed,
+   * and the count is what lets check() refuse the next call.
    * Throws BudgetExceeded or TokenLimitExceeded when limits hit.
    * @param {object} opts
    *   - scope: counter key (agentId, workflowId, "global", etc.)
@@ -84,6 +108,15 @@ export class CostTracker {
   record({ scope, usage, limits = {}, agentId = scope }) {
     const usd = this.estimate(usage);
     const tokens = (usage.inputTokens || 0) + (usage.outputTokens || 0);
+
+    const bucket = this._bucket(scope);
+    bucket.usd += usd;
+    bucket.tokens += tokens;
+    bucket.calls += 1;
+
+    if (this.persistFn) {
+      try { this.persistFn(this.counters); } catch { /* ignore persistence errors */ }
+    }
 
     if (limits.maxTokensPerCall && tokens > limits.maxTokensPerCall) {
       throw new TokenLimitExceeded({ tokens, limit: limits.maxTokensPerCall, agentId });
@@ -97,24 +130,13 @@ export class CostTracker {
       });
     }
 
-    const bucket = this._bucket(scope);
-    const projected = bucket.usd + usd;
-
-    if (limits.costUsdPerDay && projected > limits.costUsdPerDay) {
+    if (limits.costUsdPerDay && bucket.usd > limits.costUsdPerDay) {
       throw new BudgetExceeded({
-        spent: projected.toFixed(4),
+        spent: bucket.usd.toFixed(4),
         limit: limits.costUsdPerDay,
         agentId,
         scope: `daily:${scope}`,
       });
-    }
-
-    bucket.usd = projected;
-    bucket.tokens += tokens;
-    bucket.calls += 1;
-
-    if (this.persistFn) {
-      try { this.persistFn(this.counters); } catch { /* ignore persistence errors */ }
     }
 
     return { usd, tokens, scopeTotal: bucket };

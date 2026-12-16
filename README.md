@@ -156,6 +156,7 @@ const safeChat = guard.llm({
 
 await safeChat('summarize this ticket');
 // → throws BudgetExceeded after a call that pushes you over the cap
+// → once the daily cap is reached, refuses the next call before it runs
 // → throws RecursionKilled if the fingerprint repeats 5x in 60s
 // → Telegram alert fires before the throw (if enabled in the runtime's policy)
 ```
@@ -559,7 +560,7 @@ cashclaw/
     ...                          # Message and report templates
   missions/                      # Example mission files
   tests/
-    guard.test.js                # Guard 8-scenario unit tests
+    guard.test.js                # Guard unit tests (14)
     ...                          # Existing CLI tests
   package.json
   CHANGELOG.md

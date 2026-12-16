@@ -20,7 +20,25 @@ import {
   RecursionKilled,
   ToolDenied,
   RateLimitExceeded,
+  TokenLimitExceeded,
 } from '../src/guard/exceptions.js';
+
+// $1 per 1M input tokens, so test totals are exact.
+const FLAT_PRICING = { flat: { input: 1, output: 0 } };
+
+function flatPolicy(costUsdPerDay) {
+  const policy = Policy.default();
+  policy.data.limits.cost_usd_per_day = costUsdPerDay;
+  policy.data.pricing = FLAT_PRICING;
+  return policy;
+}
+
+function countingCall(counter, inputTokens = 1_000_000) {
+  return async () => {
+    counter.calls += 1;
+    return { usage: { prompt_tokens: inputTokens, completion_tokens: 0 } };
+  };
+}
 
 // ---------------------------------------------------------------------
 // 1. Per-call cost cap fires BudgetExceeded
@@ -171,4 +189,115 @@ test('cost tracker aggregates per scope and uses pricing fallback', () => {
   // Reset clears state
   ct.reset();
   assert.deepEqual(ct.counters, {});
+});
+
+// ---------------------------------------------------------------------
+// 9. Daily cap crossed: the next call is refused before it runs
+// ---------------------------------------------------------------------
+test('daily cap refuses the next call before it runs', async () => {
+  const rt = new GuardRuntime({ policy: flatPolicy(1.5) });
+  const counter = { calls: 0 };
+  const fn = guard.llm({ runtime: rt, scope: 'daily', model: 'flat', maxTokens: 5_000_000 })(
+    countingCall(counter)
+  );
+  const isDaily = (err) => err instanceof BudgetExceeded && err.details.scope === 'daily:daily';
+
+  await fn('first');                                      // $1, under the cap
+  await assert.rejects(() => fn('second'), isDaily);      // runs, $2 > $1.5
+  assert.equal(counter.calls, 2);
+  await assert.rejects(() => fn('third'), isDaily);       // refused before the call
+  assert.equal(counter.calls, 2, 'the third call must not run');
+  assert.deepEqual(rt.cost.snapshot('daily'), { usd: 2, tokens: 2_000_000, calls: 2 });
+  assert.equal(rt.events.at(-1).type, 'budget_exceeded');
+});
+
+// ---------------------------------------------------------------------
+// 10. A scope exactly at its daily cap makes no further call
+// ---------------------------------------------------------------------
+test('a scope exactly at its daily cap makes no further call', async () => {
+  const rt = new GuardRuntime({ policy: flatPolicy(1) });
+  const counter = { calls: 0 };
+  const fn = guard.llm({ runtime: rt, scope: 'exact', model: 'flat', maxTokens: 5_000_000 })(
+    countingCall(counter)
+  );
+
+  await fn('first');                                      // $1, at the cap, allowed
+  await assert.rejects(() => fn('second'), BudgetExceeded);
+  assert.equal(counter.calls, 1, 'the second call must not run');
+});
+
+// ---------------------------------------------------------------------
+// 11. A call that crosses a cap is still counted
+// ---------------------------------------------------------------------
+test('a call that crosses a cap is still counted', () => {
+  const ct = new CostTracker({ pricing: FLAT_PRICING });
+  const usage = (inputTokens) => ({ model: 'flat', inputTokens, outputTokens: 0 });
+
+  assert.throws(
+    () => ct.record({ scope: 's', usage: usage(2_000_000), limits: { costUsdPerCall: 1 } }),
+    BudgetExceeded
+  );
+  assert.throws(
+    () => ct.record({ scope: 's', usage: usage(1_000_000), limits: { maxTokensPerCall: 10 } }),
+    TokenLimitExceeded
+  );
+  assert.throws(
+    () => ct.record({ scope: 's', usage: usage(1_000_000), limits: { costUsdPerDay: 3.5 } }),
+    (err) => err instanceof BudgetExceeded && err.details.spent === '4.0000'
+  );
+  assert.deepEqual(ct.snapshot('s'), { usd: 4, tokens: 4_000_000, calls: 3 });
+});
+
+// ---------------------------------------------------------------------
+// 12. check() refuses at the daily cap, changes nothing, resets next day
+// ---------------------------------------------------------------------
+test('check refuses at the daily cap, changes nothing and resets at UTC midnight', () => {
+  let now = new Date('2026-12-16T23:59:00Z');
+  const ct = new CostTracker({ pricing: FLAT_PRICING, now: () => now });
+  const limits = { costUsdPerDay: 1 };
+
+  assert.doesNotThrow(() => ct.check({ scope: 's', limits }));
+  assert.deepEqual(ct.counters, {}, 'check must not create counters');
+
+  ct.record({ scope: 's', usage: { model: 'flat', inputTokens: 1_000_000, outputTokens: 0 }, limits });
+  assert.throws(
+    () => ct.check({ scope: 's', limits, agentId: 'bot' }),
+    (err) => err instanceof BudgetExceeded
+      && err.details.scope === 'daily:s'
+      && err.details.agentId === 'bot'
+  );
+  assert.doesNotThrow(() => ct.check({ scope: 'other', limits }), 'other scopes are not affected');
+  assert.doesNotThrow(() => ct.check({ scope: 's', limits: {} }), 'no daily cap set');
+  assert.deepEqual(ct.snapshot('s'), { usd: 1, tokens: 1_000_000, calls: 1 });
+
+  now = new Date('2026-12-17T00:00:01Z');
+  assert.doesNotThrow(() => ct.check({ scope: 's', limits }), 'a new UTC day starts from zero');
+});
+
+// ---------------------------------------------------------------------
+// 13. A call that fails is not counted and its error passes through
+// ---------------------------------------------------------------------
+test('a call that fails is not counted and its error passes through', async () => {
+  const rt = new GuardRuntime({ policy: flatPolicy(1) });
+  const boom = new Error('provider down');
+  const fn = guard.llm({ runtime: rt, scope: 'fail', model: 'flat' })(async () => { throw boom; });
+
+  await assert.rejects(() => fn('x'), (err) => err === boom);
+  assert.deepEqual(rt.cost.counters, {});
+});
+
+// ---------------------------------------------------------------------
+// 14. Calls under the daily cap run and are summed
+// ---------------------------------------------------------------------
+test('calls under the daily cap run and are summed', async () => {
+  const rt = new GuardRuntime({ policy: flatPolicy(10) });
+  const counter = { calls: 0 };
+  const fn = guard.llm({ runtime: rt, scope: 'sum', model: 'flat', maxTokens: 5_000_000 })(
+    countingCall(counter)
+  );
+
+  for (let i = 0; i < 3; i++) await fn(`call ${i}`);
+  assert.equal(counter.calls, 3);
+  assert.deepEqual(rt.cost.snapshot('sum'), { usd: 3, tokens: 3_000_000, calls: 3 });
+  assert.equal(rt.events.length, 0);
 });
