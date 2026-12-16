@@ -1,6 +1,6 @@
 {
   "name": "cashclaw",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "The Agent Economy Layer — agents earn, agents spend, Guard protects. 13 skills with runtime cost cap, recursive kill, tool firewall.",
   "type": "module",
   "bin": {

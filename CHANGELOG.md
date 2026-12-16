@@ -2,6 +2,18 @@
 
 All notable changes to CashClaw will be documented in this file.
 
+## [1.7.2] - Unreleased
+
+### Fixed - `cashclaw dashboard --no-open`
+
+- `cashclaw dashboard --no-open` no longer opens the browser. Commander passes the flag as `open: false`, but the command only checked `noOpen`, so the browser was opened every time. The decision is now made in `shouldOpenBrowser()`, which accepts both forms.
+
+### Tests
+
+- `tests/cli.test.js` points the home directory (`HOME`, `USERPROFILE`) at its temporary folder before any module loads, so a test run no longer reads or writes the real `~/.cashclaw`.
+- The dashboard port test starts `node` directly instead of through a shell, waits until every child has exited, and gives up after 15 seconds instead of waiting forever. On Windows the old test hung: killing the shell left the dashboard running.
+- Dashboard children load `tests/helpers/no-browser.mjs`, which replaces the `open` package with a stub. The test starts no dashboard unless both that stub and `--no-open` are confirmed first.
+
 ## [1.7.1] - 2026-12-16
 
 ### Fixed - CashClaw Guard cost caps

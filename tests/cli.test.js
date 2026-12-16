@@ -3,7 +3,9 @@ import { describe, it, before, after, afterEach } from 'node:test';
 import fs from 'fs-extra';
 import path from 'path';
 import os from 'os';
-import { exec } from 'child_process';
+import net from 'net';
+import { spawn, spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
 import http from 'http';
 
 // ─── Test Setup ────────────────────────────────────────────────────────
@@ -12,9 +14,23 @@ const TEST_DIR = path.join(os.tmpdir(), 'cashclaw-test-' + Date.now());
 const TEST_CONFIG_DIR = path.join(TEST_DIR, '.cashclaw');
 const TEST_MISSIONS_DIR = path.join(TEST_CONFIG_DIR, 'missions');
 const TEST_EARNINGS_FILE = path.join(TEST_CONFIG_DIR, 'earnings.jsonl');
+const BIN = fileURLToPath(new URL('../bin/cashclaw.js', import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+// Passed to `node --import` in dashboard children: replaces `open` with a stub.
+const NO_BROWSER_URL = new URL('./helpers/no-browser.mjs', import.meta.url).href;
 
-// Override HOME for tests so we don't pollute the real config
-const originalHome = os.homedir;
+// Point the home directory at TEST_DIR so nothing touches the real
+// ~/.cashclaw. os.homedir() reads USERPROFILE on Windows and HOME elsewhere.
+// This runs before any src module is imported (they are imported inside the
+// tests), so module-level paths built from os.homedir() see TEST_DIR too, and
+// the dashboard child processes inherit it through process.env.
+const savedHomeEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = TEST_DIR;
+process.env.USERPROFILE = TEST_DIR;
+
+function assertHomeRedirected() {
+  assert.strictEqual(os.homedir(), TEST_DIR, 'home directory must point at the test directory before anything is written');
+}
 
 before(async () => {
   await fs.ensureDir(TEST_CONFIG_DIR);
@@ -23,6 +39,35 @@ before(async () => {
 
 after(async () => {
   await fs.remove(TEST_DIR);
+  for (const [key, value] of Object.entries(savedHomeEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+// ─── Test Isolation ────────────────────────────────────────────────────
+
+describe('Test Isolation', () => {
+  it('should point the home and config directories at the test directory', async () => {
+    assertHomeRedirected();
+    const { getConfigDir } = await import('../src/cli/utils/config.js');
+    assert.strictEqual(getConfigDir(), TEST_CONFIG_DIR);
+  });
+
+  it('should load engine module paths from the test directory', async () => {
+    assertHomeRedirected();
+    const tracker = await import('../src/engine/earnings-tracker.js');
+    await tracker.recordEarning({ amount: 7, service_type: 'isolation-check' });
+    const lines = (await fs.readFile(TEST_EARNINGS_FILE, 'utf-8')).trim().split('\n').filter(Boolean);
+    assert.ok(lines.some((line) => JSON.parse(line).service_type === 'isolation-check'), 'earning should land in the test directory');
+
+    const missionId = `isolation-${Date.now()}`;
+    await fs.writeJson(path.join(TEST_MISSIONS_DIR, `${missionId}.json`), { id: missionId, status: 'created', created_at: new Date().toISOString() });
+    const runner = await import('../src/engine/mission-runner.js');
+    const missions = await runner.listMissions();
+    assert.ok(missions.some((m) => m.id === missionId), 'missions should be read from the test directory');
+    await fs.remove(path.join(TEST_MISSIONS_DIR, `${missionId}.json`));
+  });
 });
 
 // ─── Config Tests ──────────────────────────────────────────────────────
@@ -526,42 +571,209 @@ describe('Skills', () => {
 
 // ─── Dashboard Command Tests ──────────────────────────────────────────
 
-describe('Dashboard Port Collision', () => {
-  let children = [];
-
-  // Cleanup after each test to ensure ports are freed
-  afterEach(() => {
-    children.forEach(child => child.kill());
-    children = [];
+describe('Dashboard --no-open', () => {
+  it('should not open a browser when Commander passes open: false', async () => {
+    const { shouldOpenBrowser } = await import('../src/cli/commands/dashboard.js');
+    assert.strictEqual(shouldOpenBrowser({ open: false }), false);
   });
 
-  it('should successfully increment ports up to the limit', async (t) => {
-    const ports = [];
-    
-    // Helper to start an instance and return the port
-    const startInstance = () => new Promise((resolve) => {
-      const child = exec('node bin/cashclaw.js dashboard --no-open');
+  it('should keep honouring noOpen: true from direct callers', async () => {
+    const { shouldOpenBrowser } = await import('../src/cli/commands/dashboard.js');
+    assert.strictEqual(shouldOpenBrowser({ noOpen: true }), false);
+  });
+
+  it('should open a browser by default', async () => {
+    const { shouldOpenBrowser } = await import('../src/cli/commands/dashboard.js');
+    assert.strictEqual(shouldOpenBrowser({}), true);
+    assert.strictEqual(shouldOpenBrowser(), true);
+  });
+
+  it('should read the flag the way the dashboard command declares it', async () => {
+    // Same option definitions as src/cli/index.js. That module parses
+    // process.argv when imported, so the definition is repeated here.
+    const { Command } = await import('commander');
+    const { shouldOpenBrowser } = await import('../src/cli/commands/dashboard.js');
+    const parseDashboard = (args) => {
+      let received;
+      const program = new Command();
+      program.exitOverride();
+      program
+        .command('dashboard')
+        .option('-p, --port <number>', 'Port number', parseInt)
+        .option('--no-open', 'Don\'t auto-open browser')
+        .action((options) => {
+          received = options;
+        });
+      program.parse(['dashboard', ...args], { from: 'user' });
+      return received;
+    };
+
+    const withFlag = parseDashboard(['--no-open']);
+    assert.strictEqual(withFlag.open, false);
+    assert.strictEqual(shouldOpenBrowser(withFlag), false);
+
+    const withoutFlag = parseDashboard([]);
+    assert.strictEqual(withoutFlag.open, true);
+    assert.strictEqual(shouldOpenBrowser(withoutFlag), true);
+  });
+});
+
+// Opens a listening socket on localhost, or returns null when the port is taken.
+function listenOn(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(null));
+    server.listen(port, 'localhost', () => resolve(server));
+  });
+}
+
+// Finds a base port where base .. base + count - 1 are all free on localhost.
+async function findFreePortBlock(count) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const probe = await listenOn(0);
+    if (!probe) continue;
+    const base = probe.address().port;
+    const held = [probe];
+    let free = base + count - 1 <= 65535;
+    for (let i = 1; free && i < count; i++) {
+      const server = await listenOn(base + i);
+      if (server) held.push(server);
+      else free = false;
+    }
+    await Promise.all(held.map((server) => new Promise((resolve) => server.close(resolve))));
+    if (free) return base;
+  }
+  throw new Error(`No block of ${count} free ports found on localhost`);
+}
+
+describe('Dashboard Port Collision', () => {
+  const START_TIMEOUT_MS = 15000;
+  const EXIT_TIMEOUT_MS = 5000;
+  let children = [];
+  const allChildren = [];
+  let basePort;
+
+  before(async () => {
+    basePort = await findFreePortBlock(3);
+    await fs.writeJson(path.join(TEST_CONFIG_DIR, 'config.json'), { server: { port: basePort, host: 'localhost' } });
+  });
+
+  // Second safety belt: a probe child loaded the same way as the dashboards
+  // must see the stub, not the real `open`. The probe only imports `open`, it
+  // never calls it. Checked once; any failure stops every dashboard start.
+  let browserBlocked = false;
+  const ensureBrowserBlocked = () => {
+    if (browserBlocked) return;
+    const probe = spawnSync(
+      process.execPath,
+      ['--import', NO_BROWSER_URL, '--input-type=module', '-e', "const m = await import('open'); process.stdout.write(m.isTestStub === true ? 'stub' : 'real');"],
+      { cwd: REPO_ROOT, env: process.env, encoding: 'utf8', timeout: 15000 }
+    );
+    assert.strictEqual(probe.stdout, 'stub', `open is not replaced in test children; refusing to start a dashboard (${probe.error || probe.stderr})`);
+    browserBlocked = true;
+  };
+
+  // Starts `cashclaw dashboard --no-open` without a shell, so kill() reaches
+  // node itself, and resolves with the port the dashboard reports.
+  const startInstance = async () => {
+    assertHomeRedirected();
+    // Fail closed: start no dashboard unless --no-open is provably honoured
+    // and `open` is provably replaced, or the child could open a browser on
+    // the developer's desktop. A missing function is never treated as safe.
+    const dashboardModule = await import('../src/cli/commands/dashboard.js');
+    assert.strictEqual(typeof dashboardModule.shouldOpenBrowser, 'function', 'shouldOpenBrowser is missing; refusing to start a dashboard');
+    assert.strictEqual(dashboardModule.shouldOpenBrowser({ open: false }), false, '--no-open is not honoured; refusing to start a dashboard');
+    ensureBrowserBlocked();
+
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--import', NO_BROWSER_URL, BIN, 'dashboard', '--no-open'], {
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
       children.push(child);
-      
+      allChildren.push(child);
+
+      let output = '';
+      const finish = (err, port) => {
+        clearTimeout(timer);
+        child.stdout.off('data', onData);
+        child.stderr.off('data', onData);
+        child.off('exit', onExit);
+        child.off('error', onError);
+        child.stdout.resume();
+        child.stderr.resume();
+        if (err) reject(err);
+        else resolve(port);
+      };
       const onData = (data) => {
-        const match = data.toString().match(/localhost:(\d+)/);
-        if (match) {
-            child.stderr.removeListener('data', onData);
-            child.stdout.removeListener('data', onData);
-            resolve(parseInt(match[1], 10));
-        }
-      }
+        output += data.toString();
+        const match = output.match(/localhost:(\d+)/);
+        if (match) finish(null, parseInt(match[1], 10));
+      };
+      const onExit = (code, signal) => {
+        finish(new Error(`dashboard exited before reporting a port (code ${code}, signal ${signal}): ${output.slice(-300)}`));
+      };
+      const onError = (err) => finish(err);
+      const timer = setTimeout(() => {
+        finish(new Error(`dashboard (pid ${child.pid}) reported no port within ${START_TIMEOUT_MS} ms: ${output.slice(-300)}`));
+      }, START_TIMEOUT_MS);
+
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);
+      child.once('exit', onExit);
+      child.once('error', onError);
     });
+  };
+
+  const stopChild = async (child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill();
+    let timer;
+    const timedOut = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`dashboard pid ${child.pid} did not exit within ${EXIT_TIMEOUT_MS} ms`)), EXIT_TIMEOUT_MS);
+    });
+    try {
+      await Promise.race([exited, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // Stop every child of the test and wait until it has really exited.
+  afterEach(async () => {
+    const stopping = children;
+    children = [];
+    await Promise.all(stopping.map(stopChild));
+  });
+
+  it('should replace the open package in dashboard children', () => {
+    ensureBrowserBlocked();
+  });
+
+  it('should start on the port from the redirected config', async () => {
+    const port = await startInstance();
+    assert.strictEqual(port, basePort);
+  });
+
+  it('should successfully increment ports up to the limit', async () => {
+    const ports = [];
 
     // Test 3 instances to verify multiple recursions
     ports[0] = await startInstance();
     ports[1] = await startInstance();
     ports[2] = await startInstance();
 
+    assert.strictEqual(ports[0], basePort);
     assert.strictEqual(ports[1], ports[0] + 1);
     assert.strictEqual(ports[2], ports[1] + 1);
+  });
+
+  it('should leave no dashboard process running', () => {
+    assert.ok(allChildren.length > 0, 'earlier tests should have started dashboards');
+    for (const child of allChildren) {
+      assert.ok(child.exitCode !== null || child.signalCode !== null, `dashboard pid ${child.pid} is still running`);
+    }
   });
 });
 

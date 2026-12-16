@@ -30,6 +30,14 @@ async function startServer(app, port, host, limit = 10) {
   });
 }
 
+/**
+ * Whether the dashboard should open a browser. Commander turns `--no-open`
+ * into `open: false`; `noOpen: true` is still honoured for direct callers.
+ */
+export function shouldOpenBrowser(options = {}) {
+  return options.open !== false && !options.noOpen;
+}
+
 export async function runDashboard(options = {}) {
   showMiniBanner();
 
@@ -62,7 +70,7 @@ export async function runDashboard(options = {}) {
     console.log(dim('  Press Ctrl+C to stop the server.\n'));
 
     // Auto-open browser unless --no-open flag
-    if (!options.noOpen) {
+    if (shouldOpenBrowser(options)) {
       try {
         await open(url);
       } catch {
