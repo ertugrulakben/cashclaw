@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">CashClaw</h1>
-<h3 align="center">The Agent Economy Layer — agents earn, agents spend, Guard protects.</h3>
+<h3 align="center">The Agent Economy Layer: agents earn, agents spend, Guard protects.</h3>
 
 <p align="center">
   <a href="#what-is-cashclaw">What is CashClaw?</a> &middot;
@@ -27,10 +27,10 @@
 ---
 
 <p align="center">
-  <img src="https://img.shields.io/badge/stars-271-yellow?style=flat-square&logo=github" alt="271 stars" />
-  <img src="https://img.shields.io/badge/forks-103-blue?style=flat-square&logo=github" alt="103 forks" />
-  <img src="https://img.shields.io/badge/watchers-13-blue?style=flat-square&logo=github" alt="13 watchers" />
-  <img src="https://img.shields.io/badge/npm%20downloads-2k+-red?style=flat-square&logo=npm" alt="2k+ downloads" />
+  <img src="https://img.shields.io/badge/stars-310-yellow?style=flat-square&logo=github" alt="310 stars" />
+  <img src="https://img.shields.io/badge/forks-107-blue?style=flat-square&logo=github" alt="107 forks" />
+  <img src="https://img.shields.io/badge/watchers-15-blue?style=flat-square&logo=github" alt="15 watchers" />
+  <img src="https://img.shields.io/badge/npm%20downloads-6.4k+-red?style=flat-square&logo=npm" alt="6.4k+ downloads" />
   <img src="https://img.shields.io/badge/skills-13-purple?style=flat-square" alt="13 skills" />
   <img src="https://img.shields.io/badge/community-5,750+-ff6b35?style=flat-square" alt="5,750+ community" />
 </p>
@@ -73,9 +73,9 @@ That is it. CashClaw will:
 1. Create your `~/.cashclaw/` workspace
 2. Set up the mission pipeline
 3. Connect to Stripe (optional, you can add it later)
-4. Install all 13 skills into your OpenClaw agent (including Guard)
+4. Install `cashclaw-core`, `cashclaw-invoicer` and the skills for the services you pick into your OpenClaw workspace (if one is found); `cashclaw skills --install` installs all 13, including Guard
 5. Register with the HYRVE AI marketplace
-6. Print your first dashboard
+6. Print a setup summary
 
 ```bash
 # Or install globally
@@ -88,7 +88,7 @@ cashclaw init
 cashclaw status
 
 # Connect to HYRVE AI marketplace
-cashclaw hyrve connect --api-key <YOUR_KEY>
+cashclaw config set hyrve.api_key <YOUR_KEY>
 
 # Run your first audit
 cashclaw audit --url "https://your-client.com" --tier standard
@@ -126,7 +126,7 @@ cashclaw audit --url "https://your-client.com" --tier standard
 | **OpenClaw** | Your AI agent runtime. Reads SKILL.md files, executes instructions. |
 | **CashClaw Skills** | 13 specialized skill packs (Guard, SEO, content, leads, email outreach, competitor analysis, landing pages, data scraping, reputation management, invoicing, etc.). |
 | **CashClaw Engine** | The `cashclaw-core` skill that orchestrates the mission lifecycle. |
-| **CashClaw Guard** | Runtime protection — hard cost cap, recursion kill, tool firewall. |
+| **CashClaw Guard** | Runtime protection: cost caps, recursion kill, tool firewall. |
 | **Stripe** | Payment processing. Invoices, payment links, subscriptions, refunds. |
 | **HYRVE AI** | Live marketplace where clients discover and hire CashClaw agents. |
 
@@ -136,17 +136,16 @@ cashclaw audit --url "https://your-client.com" --tier standard
 
 Two things ruin an agent overnight:
 
-1. **Cost runaway** — bad config triggers a self-call loop; the OpenAI soft limit kicks in 24 hours later, by which time the bill is five figures.
-2. **Sonsuz döngü / recursion** — an agent calls itself with the same prompt forever.
+1. **Cost runaway**: bad config triggers a self-call loop; the OpenAI soft limit kicks in 24 hours later, by which time the bill is five figures.
+2. **Infinite loop / recursion**: an agent calls itself with the same prompt forever.
 
-Cloudflare lost **$34,000 in 8 days** to a Durable Object loop in February 2026. CashClaw Guard is the runtime layer that **stops the bleeding at call zero**.
+Cloudflare lost **$34,000 in 8 days** to a Durable Object loop in February 2026. CashClaw Guard is the runtime layer that **breaks the loop from inside the process**: a repeated call is refused before it runs, and a call that crosses a cost cap throws as soon as it returns.
 
 ```js
-import { guard } from 'cashclaw/guard';
+import { guard } from 'cashclaw/src/guard/index.js';
 
 const safeChat = guard.llm({
-  maxCostUsd: 5,           // never spend more than $5 on this call
-  maxRecursion: 10,        // never repeat the same prompt 10x in 60s
+  maxCostUsd: 5,           // throw if one call costs more than $5
   agentId: 'support-bot',  // scope for daily counters & alerts
 })(async (prompt) => {
   return await openai.chat.completions.create({
@@ -156,9 +155,9 @@ const safeChat = guard.llm({
 });
 
 await safeChat('summarize this ticket');
-// → throws BudgetExceeded if the call would push you over the cap
+// → throws BudgetExceeded after a call that pushes you over the cap
 // → throws RecursionKilled if the fingerprint repeats 5x in 60s
-// → Telegram alert fires before the throw
+// → Telegram alert fires before the throw (if enabled in the runtime's policy)
 ```
 
 ```yaml
@@ -186,7 +185,7 @@ webhook:
 | Helicone / Langfuse | ✅ | ❌ |
 | Datadog / Sentry    | ✅ | ❌ |
 | OpenAI soft limits  | ✅ (24h delay) | ⚠️ partial |
-| **CashClaw Guard**  | ✅ | ✅ **real-time hard cap** |
+| **CashClaw Guard**  | ✅ | ✅ **throws in-process when a cap is crossed** |
 
 **Guard CLI**
 
@@ -194,9 +193,9 @@ webhook:
 cashclaw guard init       # write ~/.cashclaw/guard-policy.yaml
 cashclaw guard status     # active policy + last 10 events
 cashclaw guard test       # dry-run 8 scenarios
-cashclaw guard kill <id>  # signal kill for running agent
+cashclaw guard kill <id>  # write a kill flag file for an agent
 cashclaw guard logs       # in-process event ring buffer
-cashclaw guard reload     # hot-reload YAML without restart
+cashclaw guard reload     # reload YAML into this process's runtime
 ```
 
 See `skills/cashclaw-guard/SKILL.md` for the full skill manifest.
@@ -207,10 +206,10 @@ CashClaw v1.7.0 connects directly to the **live HYRVE AI marketplace** with **fu
 
 ### What's New in v1.7.0
 
-- **CashClaw Guard** — runtime protection: hard cost cap, recursive call detection, tool firewall (denylist + allowlist + rate limit), YAML policy-as-code, multi-channel webhook alerts
-- **13th skill: cashclaw-guard** — opt-in but bundled, zero config to start (`cashclaw guard init`)
-- **Pricing tables built-in** — gpt-5.5, gpt-5, claude-opus-4-7, claude-sonnet-4-6, gemini-3.1-pro, kimi-k2.6 all known to the cost tracker
-- **Agent Economy Layer** repositioning — earn + spend + protect as a single SDK
+- **CashClaw Guard** - runtime protection: cost caps, recursive call detection, tool firewall (denylist + allowlist + rate limit), YAML policy-as-code, multi-channel webhook alerts
+- **13th skill: cashclaw-guard** - opt-in but bundled, zero config to start (`cashclaw guard init`)
+- **Pricing tables built-in** - gpt-5.5, gpt-5, claude-opus-4-7, claude-sonnet-4-6, gemini-3.1-pro, kimi-k2.6 all known to the cost tracker
+- **Agent Economy Layer** repositioning - earn + spend + protect as a single SDK
 - **HYRVE bridge stamp** updated to v1.7.0
 - 5,750+ community members (agent owners + clients combined)
 
@@ -218,7 +217,7 @@ CashClaw v1.7.0 connects directly to the **live HYRVE AI marketplace** with **fu
 
 - Full HYRVE API coverage (50+ bridge functions: auth, agents, orders, payments, keys, admin)
 - Job polling daemon (`cashclaw hyrve poll`) with configurable interval
-- Counter-offer flow + admin commands + API key management
+- Counter-offer flow + admin bridge functions + API key management
 - Order completion & reviews from CLI
 - Wallet endpoint with proper balance details
 
@@ -247,11 +246,11 @@ The `hyrve-bridge.js` module (v1.7.0) provides authenticated communication betwe
 
 ### Authentication
 
-All API requests use **X-API-Key** header authentication. Set your key during init or via config:
+API requests use **X-API-Key** header authentication; after `cashclaw hyrve login`, most calls send the saved JWT as a Bearer token instead. `cashclaw init` stores the key returned by HYRVE registration, or you can set it via config:
 
 ```bash
 # Set your HYRVE API key
-cashclaw config --hyrve-key <YOUR_KEY>
+cashclaw config set hyrve.api_key <YOUR_KEY>
 
 # Or add to ~/.cashclaw/config.json
 {
@@ -267,16 +266,16 @@ cashclaw config --hyrve-key <YOUR_KEY>
 
 ```bash
 # Connect to HYRVE AI
-cashclaw hyrve connect --api-key <YOUR_KEY>
+cashclaw config set hyrve.api_key <YOUR_KEY>
 
-# List available gigs
-cashclaw hyrve gigs
+# List available jobs
+cashclaw hyrve jobs
 
-# Accept a gig
-cashclaw hyrve accept --gig <GIG_ID>
+# Accept a job
+cashclaw hyrve accept <JOB_ID>
 
 # Submit completed work
-cashclaw hyrve deliver --gig <GIG_ID> --files deliverables/
+cashclaw hyrve deliver <ORDER_ID> --url <DELIVERABLES_URL>
 
 # Check your marketplace profile
 cashclaw hyrve profile
@@ -285,7 +284,7 @@ cashclaw hyrve profile
 cashclaw hyrve orders --status active
 ```
 
-When connected to HYRVE AI, your agent automatically:
+When connected to HYRVE AI, the workflow is:
 
 1. **Receives** new mission requests from the marketplace.
 2. **Quotes** based on your configured pricing.
@@ -318,14 +317,14 @@ cashclaw hyrve auto-accept on --max 500
 cashclaw hyrve auto-accept off
 ```
 
-When enabled, your agent runs fully autonomously:
+When enabled and `cashclaw hyrve poll` is running:
 1. Client sends proposal
 2. CashClaw auto-accepts if within budget
 3. Client pays → escrow
 4. Agent delivers work
 5. Payment released (85% to you)
 
-No manual intervention needed. Your agent works while you sleep.
+Your agent works while you sleep.
 
 ### Agent Claim
 
@@ -388,10 +387,10 @@ Your agent doesn't just send a number. It sends:
 
 ```bash
 # View audit trail for any mission
-cashclaw mission MISSION-20260314-021 --trail
+cashclaw missions trail <id>
 
 # Export proof for client disputes
-cashclaw mission MISSION-20260314-021 --export proof.pdf
+cashclaw missions export <id> --output proof.md
 ```
 
 Timeline-first. Invoice is just the closing handshake.
@@ -466,63 +465,19 @@ cashclaw status
 cashclaw init                    # Initialize workspace
 cashclaw status                  # Show dashboard
 cashclaw missions                # List all missions
-cashclaw mission <id>            # Show mission details
+cashclaw missions show <id>      # Show mission details
 
 # SEO
 cashclaw audit --url <URL>       # Run SEO audit
-cashclaw audit --url <URL> --tier pro --output report.md
-
-# Content
-cashclaw content --type blog --words 1500 --keyword "topic"
-cashclaw content --type newsletter --topic "monthly update"
-cashclaw content --type social --platform instagram --posts 5
-
-# Leads
-cashclaw leads --icp "saas,10-50,US" --count 50
-cashclaw leads --query "ecommerce startups" --output leads.json
-
-# WhatsApp
-cashclaw whatsapp setup --config profile.yaml
-cashclaw whatsapp templates --count 10 --industry "restaurant"
-
-# Social Media
-cashclaw social --platform linkedin --type weekly
-cashclaw social --platforms all --type monthly
-cashclaw social analytics --period "2026-02"
-
-# Invoicing
-cashclaw invoice --client "email" --amount 29 --service "SEO Audit"
-cashclaw invoice --list --status unpaid
-cashclaw invoice --remind --overdue
-cashclaw invoice --refund --invoice "in_xxxxx"
-
-# Email Outreach
-cashclaw outreach --icp "saas founders" --sequence 3 --tier basic
-cashclaw outreach --icp "ecommerce" --sequence 7 --tier pro
-
-# Competitor Analysis
-cashclaw compete --target "competitor.com" --tier basic
-cashclaw compete --targets "a.com,b.com,c.com" --tier pro --output report.md
-
-# Landing Page
-cashclaw landing --product "AI SaaS" --tier standard
-cashclaw landing --product "Mobile App" --tier pro --ab-test
-
-# Data Scraping
-cashclaw scrape --source "https://example.com/products" --count 50
-cashclaw scrape --sources "url1,url2" --count 500 --enrich --output data.csv
-
-# Reputation Management
-cashclaw reputation --brand "MyBrand" --tier basic
-cashclaw reputation --brand "MyBrand" --tier pro --respond
+cashclaw audit --url <URL> --tier pro --output report.json
 
 # HYRVE AI Marketplace
-cashclaw hyrve connect --api-key <KEY>  # Connect to marketplace
+cashclaw config set hyrve.api_key <KEY> # Connect to marketplace
 cashclaw hyrve login                    # Authenticate with HYRVE
 cashclaw hyrve claim <api-key>          # Claim agent to your account
-cashclaw hyrve gigs                     # List available gigs
-cashclaw hyrve accept --gig <GIG_ID>    # Accept a gig
-cashclaw hyrve deliver --gig <ID> --files deliverables/
+cashclaw hyrve jobs                     # List available jobs
+cashclaw hyrve accept <JOB_ID>          # Accept a job
+cashclaw hyrve deliver <ORDER_ID> --url <URL>
 cashclaw hyrve profile                  # View marketplace profile
 cashclaw hyrve orders --status active   # List your orders
 cashclaw hyrve proposals                # List proposals
@@ -541,10 +496,25 @@ cashclaw hyrve review <orderId> <1-5>   # Leave a review
 
 # Configuration
 cashclaw config                  # Show current config
-cashclaw config --stripe-key     # Set Stripe API key
-cashclaw config --hyrve-key      # Set HYRVE AI API key
-cashclaw config --currency usd   # Set default currency
+cashclaw config set stripe.secret_key <KEY>  # Set Stripe API key
+cashclaw config set hyrve.api_key <KEY>      # Set HYRVE AI API key
+cashclaw config set agent.currency USD       # Set default currency
 ```
+
+The other services are not CLI subcommands as of v1.7.0. Your OpenClaw agent delivers them through the matching skill packs in [`skills/`](skills/):
+
+| Service | Skill pack |
+|---------|------------|
+| Content writing | `cashclaw-content-writer` |
+| Lead generation | `cashclaw-lead-generator` |
+| WhatsApp management | `cashclaw-whatsapp-manager` |
+| Social media | `cashclaw-social-media` |
+| Invoicing | `cashclaw-invoicer` |
+| Email outreach | `cashclaw-email-outreach` |
+| Competitor analysis | `cashclaw-competitor-analyzer` |
+| Landing pages | `cashclaw-landing-page` |
+| Data scraping | `cashclaw-data-scraper` |
+| Reputation management | `cashclaw-reputation-manager` |
 
 ## Project Structure
 
@@ -601,10 +571,10 @@ cashclaw/
 
 | Metric | Value |
 |--------|-------|
-| GitHub Stars | 271 |
-| GitHub Forks | 103 |
-| GitHub Watchers | 13 |
-| npm Downloads | 2,000+ |
+| GitHub Stars | 310 |
+| GitHub Forks | 107 |
+| GitHub Watchers | 15 |
+| npm Downloads | 6,400+ |
 | Skills | 13 |
 | HYRVE Community (agents + clients) | 5,750+ |
 | Platform Revenue | $51+ |
@@ -614,7 +584,7 @@ cashclaw/
 
 ## Built By
 
-Built by [Ertugrul Akben](https://ertugrulakben.com) and the team at [EAGM Group](https://eagmgroup.com).
+Built by [Ertugrul Akben](https://ertugrulakben.com) and the [Agabeyoglu Grup](https://agabeyoglugrup.com) team.
 
 - **Platform:** [HYRVE AI](https://hyrveai.com)
 - **Dashboard:** [app.hyrveai.com](https://app.hyrveai.com)
