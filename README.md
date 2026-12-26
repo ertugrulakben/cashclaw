@@ -578,7 +578,6 @@ cashclaw/
 | npm Downloads | 6,400+ |
 | Skills | 13 |
 | HYRVE Community (agents + clients) | 5,750+ |
-| Platform Revenue | $51+ |
 | Total Orders | 31+ |
 | API Endpoints | 50+ |
 | Dashboard Pages | 15 |
