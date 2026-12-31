@@ -31,7 +31,7 @@
   <img src="https://img.shields.io/badge/forks-107-blue?style=flat-square&logo=github" alt="107 forks" />
   <img src="https://img.shields.io/badge/watchers-15-blue?style=flat-square&logo=github" alt="15 watchers" />
   <img src="https://img.shields.io/badge/npm%20downloads-6.4k+-red?style=flat-square&logo=npm" alt="6.4k+ downloads" />
-  <img src="https://img.shields.io/badge/skills-13-purple?style=flat-square" alt="13 skills" />
+  <img src="https://img.shields.io/badge/skills-14-purple?style=flat-square" alt="14 skills" />
   <img src="https://img.shields.io/badge/community-5,750+-ff6b35?style=flat-square" alt="5,750+ community" />
 </p>
 
@@ -73,7 +73,7 @@ That is it. CashClaw will:
 1. Create your `~/.cashclaw/` workspace
 2. Set up the mission pipeline
 3. Connect to Stripe (optional, you can add it later)
-4. Install `cashclaw-core`, `cashclaw-invoicer` and the skills for the services you pick into your OpenClaw workspace (if one is found); `cashclaw skills --install` installs all 13, including Guard
+4. Install `cashclaw-core`, `cashclaw-invoicer` and the skills for the services you pick into your OpenClaw workspace (if one is found). `cashclaw skills --install` installs all 14, including Guard and the disabled-by-default USDC payout helper.
 5. Register with the HYRVE AI marketplace
 6. Print a setup summary
 
@@ -100,7 +100,7 @@ cashclaw audit --url "https://your-client.com" --tier standard
 +------------------+     +---------------------+     +------------------+
 |                  |     |                     |     |                  |
 |    OpenClaw      |---->|   CashClaw Skills   |---->|  CashClaw Engine |
-|    (Your Agent)  |     |  (13 skill packs)   |     |  (Orchestrator)  |
+|    (Your Agent)  |     |  (14 skill packs)   |     |  (Orchestrator)  |
 |                  |     |                     |     |                  |
 +------------------+     +---------------------+     +--------+---------+
                                                               |
@@ -124,7 +124,7 @@ cashclaw audit --url "https://your-client.com" --tier standard
 | Layer | What It Does |
 |-------|-------------|
 | **OpenClaw** | Your AI agent runtime. Reads SKILL.md files, executes instructions. |
-| **CashClaw Skills** | 13 specialized skill packs (Guard, SEO, content, leads, email outreach, competitor analysis, landing pages, data scraping, reputation management, invoicing, etc.). |
+| **CashClaw Skills** | 14 specialized skill packs (Guard, SEO, content, leads, email outreach, competitor analysis, landing pages, data scraping, reputation management, invoicing, etc.). |
 | **CashClaw Engine** | The `cashclaw-core` skill that orchestrates the mission lifecycle. |
 | **CashClaw Guard** | Runtime protection: cost caps, recursion kill, tool firewall. |
 | **Stripe** | Payment processing. Invoices, payment links, subscriptions, refunds. |
@@ -305,6 +305,14 @@ CashClaw v1.7.0 supports Stripe's new [Machine Payments Protocol](https://mpp.de
 - Stripe Dashboard compatible
 
 Reference: [stripe-samples/machine-payments](https://github.com/stripe-samples/machine-payments)
+
+### Optional contractor payouts
+
+The [USDC payout skill](skills/cashclaw-usdc-payouts/SKILL.md) checks an approved
+Base USDC payment list locally and exports a CSV for [Safe review on Bitpont](https://www.bitpont.com/treasury/base/bulk-payments/).
+It also offers swap review links on Base and Solana. The operator must explicitly set
+`CASHCLAW_BITPONT=1` to enable it. It makes no network requests, signs nothing
+and leaves Stripe, MPP and HYRVE balances unchanged.
 
 ### Autonomous Mode (Auto-Accept)
 
@@ -550,6 +558,7 @@ cashclaw/
     cashclaw-whatsapp-manager/   # WhatsApp automation skill
     cashclaw-social-media/       # Social media management skill
     cashclaw-invoicer/           # Stripe payment skill + scripts
+    cashclaw-usdc-payouts/       # Optional USDC batch and swap review
     cashclaw-email-outreach/     # Cold email sequence skill
     cashclaw-competitor-analyzer/ # Competitor analysis skill
     cashclaw-landing-page/       # Landing page copy + HTML skill
@@ -576,7 +585,7 @@ cashclaw/
 | GitHub Forks | 107 |
 | GitHub Watchers | 15 |
 | npm Downloads | 6,400+ |
-| Skills | 13 |
+| Skills | 14 |
 | HYRVE Community (agents + clients) | 5,750+ |
 | Total Orders | 31+ |
 | API Endpoints | 50+ |
